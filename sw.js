@@ -52,17 +52,29 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(serve(req, rel));
 });
 
+// the decrypted file; null when there is no such file, false when it doesn't open with this key
+async function open(rel, key, cache) {
+  const r = await fetch(new URL('enc/' + rel, SCOPE), { cache });
+  if (!r.ok) return null;
+  const buf = await r.arrayBuffer();
+  try {
+    return await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12) }, key, new Uint8Array(buf, 12));
+  } catch {
+    return false;
+  }
+}
 async function serve(req, rel) {
   const key = await getKey();
   if (!key) return fetch(req);
-  const r = await fetch(new URL('enc/' + rel, SCOPE));
-  if (!r.ok) return fetch(req);
-  const buf = await r.arrayBuffer();
-  let plain;
-  try {
-    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12) }, key, new Uint8Array(buf, 12));
-  } catch {
-    // the site was published again with another code: ask for it again
+  // always the current file (asks the server whether it changed): a kept copy of an older
+  // version would not open with a newer key
+  let plain = await open(rel, key, 'no-cache');
+  if (plain === null) return fetch(req);
+  // didn't open: once more straight from the server, past every kept copy
+  if (plain === false) plain = await open(rel, key, 'reload');
+  if (plain === null) return fetch(req);
+  if (!plain) {
+    // still not: the site was published with another code; ask for it again
     await forget();
     return fetch(req);
   }
