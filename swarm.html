@@ -78,6 +78,8 @@
         return;
       }
       await idb('readwrite', (s) => s.put(key, 'key'));
+      // ask the browser to keep this site's storage (and so the key) instead of clearing it when space runs low
+      navigator.storage?.persist?.().catch(() => {});
       await swReady;
       navigator.serviceWorker.controller?.postMessage('key-changed');
       location.reload();
