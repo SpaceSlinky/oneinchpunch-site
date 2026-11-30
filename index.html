@@ -16,17 +16,24 @@
   button { background: #eee; color: #000; border-color: #eee; cursor: pointer; }
   button:disabled { opacity: 0.5; }
   .msg { min-height: 1.3em; font-size: 13px; color: #e66; }
+  .reset { background: none; border: 0; color: #666; font-size: 13px; padding: 4px; text-decoration: underline; }
 </style>
 </head>
 <body>
 <form autocomplete="off">
   <h1>ONE INCH PUNCH</h1>
-  <input name="code" type="password" placeholder="קוד כניסה" aria-label="קוד כניסה" autocapitalize="off" autocorrect="off" spellcheck="false" />
+  <input name="code" type="text" dir="ltr" placeholder="קוד כניסה" aria-label="קוד כניסה" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
   <button type="submit">כניסה</button>
   <div class="msg" role="status"></div>
+  <button type="button" class="reset">איפוס (אם נתקע)</button>
 </form>
 <script type="module">
   const ROOT = new URL('./', location.href);
+// the code as typed, made forgiving: a Hebrew keyboard's letters become the English keys they sit
+// on, capitals, spaces and dashes don't matter
+const HEB = { 'ק': 'e', 'ר': 'r', 'א': 't', 'ט': 'y', 'ו': 'u', 'ן': 'i', 'ם': 'o', 'פ': 'p', 'ש': 'a', 'ד': 's', 'ג': 'd', 'כ': 'f', 'ע': 'g', 'י': 'h', 'ח': 'j', 'ל': 'k', 'ך': 'l', 'ז': 'z', 'ס': 'x', 'ב': 'c', 'ה': 'v', 'נ': 'b', 'מ': 'n', 'צ': 'm', '/': 'q', "'": 'w' };
+const norm = (s) => [...s.normalize('NFKC').toLowerCase()].map((c) => HEB[c] ?? c).join('').replace(/[^a-z0-9]/g, '');
+
   const form = document.querySelector('form');
   const msg = document.querySelector('.msg');
   const btn = form.querySelector('button');
@@ -56,9 +63,26 @@
       if (k && !navigator.serviceWorker.controller) swReady.then(() => location.reload());
     }).catch(() => {});
   }
+  // a fresh start on this device: the stored key, the worker and anything kept
+  form.querySelector('.reset').addEventListener('click', async () => {
+    try {
+      await idb('readwrite', (s) => s.delete('key'));
+    } catch { /* nothing stored */ }
+    try {
+      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    } catch { /* none */ }
+    try {
+      for (const k of await caches.keys()) await caches.delete(k);
+    } catch { /* none */ }
+    location.reload();
+  });
+  // came back here although a key is stored and the worker runs: say so (and offer the reset)
+  idb('readonly', (s) => s.get('key')).then((k) => {
+    if (k && navigator.serviceWorker?.controller) say('הכניסה לא נפתחה. הזינו שוב את הקוד, ואם זה חוזר, לחצו איפוס.');
+  }).catch(() => {});
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const code = form.code.value.trim();
+    const code = norm(form.code.value);
     if (!code) return;
     btn.disabled = true;
     say('');
@@ -73,7 +97,7 @@
       try {
         await crypto.subtle.decrypt({ name: 'AES-GCM', iv: c.slice(0, 12) }, key, c.slice(12));
       } catch {
-        say('קוד שגוי');
+        say('קוד שגוי (נקרא כ: ' + code + ')');
         btn.disabled = false;
         return;
       }
