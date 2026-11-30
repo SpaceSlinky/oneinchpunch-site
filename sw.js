@@ -48,7 +48,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== SCOPE.origin || !url.pathname.startsWith(SCOPE.pathname)) return;
   let rel = decodeURIComponent(url.pathname.slice(SCOPE.pathname.length));
   if (rel === '' || rel.endsWith('/')) rel += 'index.html';
-  if (rel === 'sw.js' || rel === 'gate.json' || rel.startsWith('enc/')) return;
+  if (rel === 'sw.js' || rel === 'gate.json' || rel.startsWith('enc/') || rel.startsWith('icons/') || rel.endsWith('.webmanifest')) return;
   e.respondWith(serve(req, rel));
 });
 
