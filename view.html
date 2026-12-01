@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex" />
+<title>One Inch Punch</title>
+<link rel="manifest" href="view.webmanifest" /><link rel="apple-touch-icon" href="icons/icon-192.png" /><meta name="theme-color" content="#000000" /><meta name="mobile-web-app-capable" content="yes" /><meta name="apple-mobile-web-app-capable" content="yes" /><meta name="apple-mobile-web-app-status-bar-style" content="black" />
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #ddd; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+  body { display: grid; place-items: center; }
+  form { display: grid; gap: 12px; width: min(80vw, 280px); text-align: center; }
+  h1 { margin: 0 0 6px; font-size: 15px; font-weight: 500; letter-spacing: 0.2em; color: #888; }
+  input, button { font: inherit; font-size: 16px; border-radius: 999px; padding: 11px 16px; border: 1px solid #333; background: #0b0b0b; color: #eee; text-align: center; }
+  input:focus { outline: none; border-color: #777; }
+  button { background: #eee; color: #000; border-color: #eee; cursor: pointer; }
+  button:disabled { opacity: 0.5; }
+  .msg { min-height: 1.3em; font-size: 13px; color: #e66; }
+  .reset { background: none; border: 0; color: #666; font-size: 13px; padding: 4px; text-decoration: underline; }
+</style>
+</head>
+<body>
+<form autocomplete="off">
+  <h1>ONE INCH PUNCH</h1>
+  <input name="code" type="text" dir="ltr" placeholder="קוד כניסה" aria-label="קוד כניסה" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+  <button type="submit">כניסה</button>
+  <div class="msg" role="status"></div>
+  <button type="button" class="reset">איפוס (אם נתקע)</button>
+</form>
+<script type="module">
+  const ROOT = new URL('./', location.href);
+// the code as typed, made forgiving: a Hebrew keyboard's letters become the English keys they sit
+// on, capitals, spaces and dashes don't matter
+const HEB = { 'ק': 'e', 'ר': 'r', 'א': 't', 'ט': 'y', 'ו': 'u', 'ן': 'i', 'ם': 'o', 'פ': 'p', 'ש': 'a', 'ד': 's', 'ג': 'd', 'כ': 'f', 'ע': 'g', 'י': 'h', 'ח': 'j', 'ל': 'k', 'ך': 'l', 'ז': 'z', 'ס': 'x', 'ב': 'c', 'ה': 'v', 'נ': 'b', 'מ': 'n', 'צ': 'm', '/': 'q', "'": 'w' };
+const norm = (s) => [...s.normalize('NFKC').toLowerCase()].map((c) => HEB[c] ?? c).join('').replace(/[^a-z0-9]/g, '');
+
+  const form = document.querySelector('form');
+  const msg = document.querySelector('.msg');
+  const btn = form.querySelector('button');
+  const say = (t) => (msg.textContent = t);
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  function idb(mode, fn) {
+    return new Promise((ok, no) => {
+      const r = indexedDB.open('oip-gate', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('k');
+      r.onerror = () => no(r.error);
+      r.onsuccess = () => {
+        const t = r.result.transaction('k', mode);
+        const q = fn(t.objectStore('k'));
+        t.oncomplete = () => ok(q?.result);
+        t.onerror = () => no(t.error);
+      };
+    });
+  }
+  let swReady = null;
+  if (!('serviceWorker' in navigator) || !crypto.subtle) {
+    say('הדפדפן הזה לא תומך בכניסה מוצפנת (נסו Chrome או Safari, לא בגלישה פרטית).');
+    btn.disabled = true;
+  } else {
+    swReady = navigator.serviceWorker.register(new URL('sw.js', ROOT), { scope: ROOT.pathname }).then(() => navigator.serviceWorker.ready);
+    // a key is already stored but this page still came from the network: let the worker take over
+    idb('readonly', (s) => s.get('key')).then((k) => {
+      if (k && !navigator.serviceWorker.controller) swReady.then(() => location.reload());
+    }).catch(() => {});
+  }
+  // a fresh start on this device: the stored key, the worker and anything kept
+  form.querySelector('.reset').addEventListener('click', async () => {
+    try {
+      await idb('readwrite', (s) => s.delete('key'));
+    } catch { /* nothing stored */ }
+    try {
+      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    } catch { /* none */ }
+    try {
+      for (const k of await caches.keys()) await caches.delete(k);
+    } catch { /* none */ }
+    location.reload();
+  });
+  // came back here although a key is stored and the worker runs: say so (and offer the reset)
+  idb('readonly', (s) => s.get('key')).then((k) => {
+    if (k && navigator.serviceWorker?.controller) say('הכניסה לא נפתחה. הזינו שוב את הקוד, ואם זה חוזר, לחצו איפוס.');
+  }).catch(() => {});
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = norm(form.code.value);
+    if (!code) return;
+    btn.disabled = true;
+    say('');
+    try {
+      const gate = await (await fetch(new URL('gate.json', ROOT), { cache: 'no-store' })).json();
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', hash: 'SHA-256', salt: bytes(gate.salt), iterations: gate.iter },
+        base, { name: 'AES-GCM', length: 256 }, false, ['decrypt'],
+      );
+      const c = bytes(gate.check);
+      try {
+        await crypto.subtle.decrypt({ name: 'AES-GCM', iv: c.slice(0, 12) }, key, c.slice(12));
+      } catch {
+        say('קוד שגוי (נקרא כ: ' + code + ')');
+        btn.disabled = false;
+        return;
+      }
+      await idb('readwrite', (s) => s.put(key, 'key'));
+      // ask the browser to keep this site's storage (and so the key) instead of clearing it when space runs low
+      navigator.storage?.persist?.().catch(() => {});
+      await swReady;
+      navigator.serviceWorker.controller?.postMessage('key-changed');
+      location.reload();
+    } catch (err) {
+      say('משהו השתבש: ' + (err.message || err));
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
